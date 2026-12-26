@@ -121,7 +121,7 @@ function home() {
 /* ---------- 적기 메뉴 ---------- */
 function addMenu() {
   const it = (k, i, t, s) => `<button class="r" data-a="${k}"><span class="ico">${ic(i)}</span><span class="g"><b>${t}</b><span class="sub">${s}</span></span>${ic('right')}</button>`;
-  open('무엇을 적을까요?', `${it('sync', 'sync', '카드값 맞추기', '카드 앱의 금액만 옮기면 끝나요')}${it('cash', 'cash', '현금', '현금으로 쓴 돈')}${it('inst', 'inst', '할부', '매달 낼 만큼 나눠서 빼요')}${it('one', 'pen', '한 건 적기', '기억해두고 싶은 카드 결제')}${it('paste', 'paste', '내역 붙여넣기', '어디에 썼는지 자동으로 나눠요')}`);
+  open('무엇을 적을까요?', `${it('sync', 'sync', '카드값 맞추기', '카드 앱의 금액만 옮기면 끝나요')}${it('cash', 'cash', '현금', '현금으로 쓴 돈')}${it('inst', 'inst', '할부', '매달 낼 만큼 나눠서 빼요')}${it('one', 'pen', '한 건 적기', '기억해두고 싶은 카드 결제')}${it('paste', 'photo', '카드 내역 사진', '스크린샷을 읽어 어디에 썼는지 나눠요')}`);
   const go = { sync: () => S.cards.length ? syncFlow() : cardForm(), cash: () => quick('cash'), inst: () => S.cards.length ? instForm() : cardForm(), one: () => quick(S.cards[0]?.id || 'cash'), paste: pasteForm };
   $$('[data-a]', sheet).forEach(b => b.onclick = go[b.dataset.a]);
 }
@@ -252,22 +252,91 @@ function instForm(card) {
 
 /* ---------- 내역 붙여넣기 ---------- */
 function pasteForm() {
-  form('내역 붙여넣기', `<div class="step"><span class="n">1</span><span>카드 앱의 이용내역을 스크린샷으로 찍어요</span></div><div class="step"><span class="n">2</span><span>사진 앱에서 글자를 길게 눌러 모두 선택하고 복사해요</span></div><div class="step"><span class="n">3</span><span>아래에 붙여넣어요</span></div>
-    <textarea id="text" name="text" aria-label="복사한 내역" placeholder="12월 24일&#10;스타벅스 강남점&#10;5,600원"></textarea>${label('card', '어느 카드 내역인가요?')}<select id="card" name="card">${cardOpts(S.cards[0]?.id)}</select>`, v => {
+  let card = S.cards[0]?.id || 'cash';
+  open('카드 내역 불러오기', `<p class="sub">카드 앱의 이용내역을 스크린샷으로 찍어주세요. 가게 이름, 금액, 날짜가 보이면 돼요.</p>
+    <label class="f">어느 카드 내역인가요?</label><div class="chips">${S.cards.map(c => `<button type="button" class="ch" data-p="${esc(c.id)}">${esc(c.name)}</button>`).join('')}<button type="button" class="ch" data-p="cash">현금</button></div>
+    <div class="stack"><label class="btn file">${ic('photo')}사진 고르기<input type="file" id="pics" accept="image/*" multiple></label><button class="btn q" id="clip">${ic('paste')}복사한 내용 붙여넣기</button><button class="btn t" id="txt">글자로 직접 넣기</button></div>
+    <div id="msg"></div><p class="sub" style="margin-top:8px">사진은 휴대폰 안에서만 읽고 저장하지 않아요. 처음 한 번은 글자 읽기 도구 약 6MB를 내려받아요.</p>`);
+  const draw = () => $$('[data-p]', sheet).forEach(b => b.setAttribute('aria-pressed', b.dataset.p === card)); draw();
+  $$('[data-p]', sheet).forEach(b => b.onclick = () => { card = b.dataset.p; draw(); });
+  $('#pics').onchange = e => { if (e.target.files.length) readPhotos([...e.target.files], card); };
+  $('#txt').onclick = () => textForm('', card);
+  $('#clip').onclick = async () => {
+    try {
+      const pics = [];
+      for (const it of await navigator.clipboard.read()) {
+        const t = it.types.find(t => t.startsWith('image/'));
+        if (t) pics.push(await it.getType(t));
+        else if (it.types.includes('text/plain')) return textForm(await (await it.getType('text/plain')).text(), card);
+      }
+      if (pics.length) return readPhotos(pics, card);
+      note('복사한 사진이나 글자가 없어요.');
+    } catch { note('붙여넣지 못했어요. 사진 고르기를 눌러 직접 골라주세요.'); }
+  };
+}
+const note = m => { if ($('#msg')) $('#msg').innerHTML = `<div class="err" role="alert">${esc(m)}</div>`; };
+function textForm(t, card) {
+  form('글자로 넣기', `<textarea id="text" name="text" aria-label="복사한 내역" placeholder="12월 24일&#10;스타벅스 강남점&#10;5,600원">${esc(t)}</textarea>${label('card', '어느 카드 내역인가요?')}<select id="card" name="card">${cardOpts(card)}</select>`, v => {
     const recs = C.parse(v.text.value, C.today());
-    if (!recs.length) return fail(v.text, '금액을 찾지 못했어요. 가게 이름과 금액이 함께 복사됐는지 확인해주세요.');
+    if (!recs.length) return fail(v.text, '금액을 찾지 못했어요. 가게 이름과 금액이 함께 있는지 확인해주세요.');
     reviewForm(recs, v.card.value);
   });
   sheet.querySelector('form .btn').textContent = '내역 읽기';
 }
-function reviewForm(recs, card) {
+const loadScript = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => { s.remove(); no(new Error('load')); }; document.head.append(s); });
+/* 글자가 너무 작거나 크지 않게 맞춘다. 아주 긴 스크롤 사진은 겹치게 잘라 읽는다. */
+async function slices(file) {
+  const url = URL.createObjectURL(file), img = new Image();
+  try { img.src = url; await img.decode(); } finally { URL.revokeObjectURL(url); }
+  const k = Math.min(3, Math.max(.3, 1170 / img.naturalWidth)), W = Math.round(img.naturalWidth * k), H = Math.round(img.naturalHeight * k), out = [];
+  for (let y = 0; y < H; y += 2800) {
+    const h = Math.min(3000, H - y); if (y && h <= 200) break;
+    const c = document.createElement('canvas'); c.width = W; c.height = h;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, h); g.drawImage(img, 0, -y, W, H); out.push(c);
+  }
+  return out;
+}
+async function readPhotos(files, card) {
+  open('사진을 읽고 있어요', '<p class="sub" id="st" aria-live="polite">준비하고 있어요</p><div class="prog" style="height:8px;margin:18px 0 12px"><i id="pg" style="width:3%"></i></div><div class="stack"><button class="btn q" id="stop">그만두기</button></div>');
+  const bar = $('#pg'), st = $('#st'), alive = () => bar.isConnected && sheet.open;
+  $('#stop').onclick = close;
+  let w, n = 0, total = 1;
+  try {
+    const parts = []; for (const f of files) parts.push(...await slices(f)); total = parts.length;
+    if (!window.Tesseract) await loadScript('ocr/tesseract.min.js');
+    const base = new URL('ocr/', location.href).href;
+    w = await Tesseract.createWorker('kor', 1, { workerPath: base + 'worker.min.js', corePath: base, langPath: base, workerBlobURL: false, cacheMethod: 'none', gzip: true, logger: m => { if (m.status === 'recognizing text') bar.style.width = 10 + 90 * (n + m.progress) / total + '%'; } });
+    await w.setParameters({ tessedit_pageseg_mode: '6' });
+    const pages = [];
+    for (; n < total; n++) {
+      if (!alive()) return;
+      st.textContent = total > 1 ? `${total}장 중 ${n + 1}장째` : '잠시만 기다려주세요';
+      pages.push(C.parse(C.tidy((await w.recognize(parts[n])).data.text), C.today()));
+    }
+    if (!alive()) return;
+    const recs = C.merge(pages);
+    if (recs.length) return reviewForm(recs, card, true);
+    pasteForm(); note('사진에서 금액을 찾지 못했어요. 이용내역 목록이 잘 보이는 스크린샷으로 다시 해주세요.');
+  } catch (e) {
+    console.warn(e); if (!alive()) return;
+    pasteForm(); note(navigator.onLine === false ? '처음 한 번은 인터넷이 필요해요. 연결한 뒤 다시 해주세요.' : '사진을 읽지 못했어요. 다른 사진으로 다시 해주세요.');
+  } finally { if (w) w.terminate(); }
+}
+function reviewForm(recs, card, photo) {
   const have = {}; S.entries.filter(e => e.card === card && e.kind !== 'lump').forEach(e => { const k = e.from + '|' + e.a; have[k] = (have[k] || 0) + 1; });
   recs.forEach(r => {
     r.date = r.date ?? null; r.cat = C.guess(r.name, S.rules); r.fx = S.fixed.find(x => x.card === card && x.a === r.a);
-    const k = r.date + '|' + r.a; r.dup = have[k] > 0; if (r.dup) have[k]--; r.on = !r.cancel && !r.dup;
+    const k = r.date + '|' + r.a; r.dup = have[k] > 0; if (r.dup) have[k]--; r.on = !r.cancel && !r.dup && !r.overlap;
   });
-  form(`${recs.length}건을 찾았어요`, `<p class="sub">잘못 읽은 건은 체크를 빼주세요. 분류를 고치면 다음부터 기억해요.</p>${recs.map((r, i) => `<div class="it"><label><input type="checkbox" name="on${i}" ${r.on ? 'checked' : ''}><span class="g">${esc(r.name)}<br><span class="sub">${r.date == null ? '날짜를 못 읽어 오늘로 적어요' : md(r.date)}${r.months && card !== 'cash' ? `, ${r.months}개월 할부` : ''}${r.dup ? ', 이미 있는 기록' : ''}${r.cancel ? ', 취소된 결제' : ''}</span></span>${won(r.a)}</label>
-    <select name="cat${i}" aria-label="${esc(r.name)} 분류"><option value="">분류 안 함</option>${C.CATS.map(c => `<option ${!r.fx && c === r.cat ? 'selected' : ''}>${c}</option>`).join('')}${r.fx ? '<option value="#fixed" selected>고정비</option>' : ''}</select></div>`).join('')}`, v => {
+  const f = form(`${recs.length}건을 찾았어요`, `<p class="sub">${photo ? '사진과 금액이 같은지 확인해주세요. 금액과 날짜는 눌러서 고칠 수 있어요.' : '잘못 읽은 건은 체크를 빼주세요.'} 분류를 고치면 다음부터 기억해요.</p>${recs.map((r, i) => `<div class="it"><label><input type="checkbox" name="on${i}" ${r.on ? 'checked' : ''}><span class="g">${esc(r.name)}${r.months && card !== 'cash' ? ` <span class="sub">${r.months}개월 할부</span>` : ''}</span></label>
+    ${r.dup || r.cancel || r.overlap ? `<p class="sub" style="padding-left:36px">${r.cancel ? '취소된 결제예요' : r.dup ? '이미 있는 기록이에요' : '다른 사진과 겹쳐 보여요'}</p>` : ''}
+    <div class="three"><span class="ch"><span data-dt="${i}"></span><input type="date" name="date${i}" aria-label="${esc(r.name)} 날짜" value="${isoOf(r.date ?? C.today())}" max="${isoOf(C.today())}"></span><div class="won"><input name="amt${i}" data-won inputmode="numeric" autocomplete="off" aria-label="${esc(r.name)} 금액" value="${fmt(r.a)}"></div></div>
+    <select name="cat${i}" aria-label="${esc(r.name)} 분류"><option value="">분류 안 함</option>${C.CATS.map(c => `<option ${!r.fx && c === r.cat ? 'selected' : ''}>${c}</option>`).join('')}${r.fx ? '<option value="#fixed" selected>고정비</option>' : ''}</select></div>`).join('')}<div class="r tot"><span class="g"><b>고른 내역 합계</b></span><span class="v" id="tot"></span></div>`, v => {
+    for (let i = 0; i < recs.length; i++) if (v['on' + i].checked) {
+      if (!digits(v['amt' + i].value)) return fail(v['amt' + i], '금액을 적어주세요.');
+      if (v['date' + i].value && fromIso(v['date' + i].value) > C.today()) return fail(v['amt' + i], '오늘까지의 날짜만 넣을 수 있어요.');
+    }
+    recs.forEach((r, i) => { r.a = digits(v['amt' + i].value); r.date = v['date' + i].value ? fromIso(v['date' + i].value) : C.today(); });
     if (!recs.some((r, i) => v['on' + i].checked)) return toastEl.hidden = true, close();
     close(); tab = 'where';
     /* 방금 넣은 내역이 보이는 달로 간다 */
@@ -281,6 +350,11 @@ function reviewForm(recs, card) {
       C.carve(S, it); S.entries.push(it);
     }), '내역을 저장했어요.');
   });
+  const draw = () => {
+    recs.forEach((r, i) => { const x = f.elements['date' + i].value, el = $(`[data-dt="${i}"]`); el.textContent = (x ? md(fromIso(x)) : '오늘') + (r.date == null || r.sure === false ? ' 확인' : ''); });
+    $('#tot').innerHTML = won(C.sum(recs.map((r, i) => i).filter(i => f.elements['on' + i].checked), i => digits(f.elements['amt' + i].value)));
+  };
+  f.addEventListener('input', () => setTimeout(draw)); f.addEventListener('change', e => { const m = /^date(\d+)$/.exec(e.target.name); if (m) recs[m[1]].sure = true, recs[m[1]].date ??= 0; draw(); }); draw();
 }
 
 /* ---------- 지출 ---------- */
@@ -292,7 +366,7 @@ function where() {
   const often = Object.entries(shops).filter(x => x[1].n > 1).sort((a, b) => b[1].a - a[1].a).slice(0, 5), older = back < 24 && (S.entries.some(e => e.from < C.inMonth(k - 1, 1)) || S.cards.some(c => C.recorded(S, c, C.cycleFor(c, k - 1))));
   app.innerHTML = `<header class="head"><button class="ib" id="pv" aria-label="이전 월급" ${older ? '' : 'disabled'}>${ic('left')}</button><div class="mid"><b>${mon(k)} 월급에서 나갈 지출</b></div><button class="ib" id="nx" aria-label="다음 월급" ${back ? '' : 'disabled'}>${ic('right')}</button></header>
     <div class="page"><div class="sum">${fmt(total)}<span>원</span></div><p class="sub">고정비를 뺀 금액이에요</p></div>
-    ${unk > 0 || !es.length ? `<div class="miss"><h2>${es.length ? `${fmt(unk)}원은 어디에 썼는지 몰라요` : '아직 기록이 없어요'}</h2><p class="sub">카드 이용내역을 붙여넣으면 자동으로 나눠드려요.</p><div class="${unk > 0 ? 'two' : ''}" style="margin-top:14px"><button class="btn" id="paste">내역 붙여넣기</button>${unk > 0 ? '<button class="btn q" id="unk">직접 나누기</button>' : ''}</div></div>` : ''}
+    ${unk > 0 || !es.length ? `<div class="miss"><h2>${es.length ? `${fmt(unk)}원은 어디에 썼는지 몰라요` : '아직 기록이 없어요'}</h2><p class="sub">카드 이용내역 스크린샷을 넣으면 자동으로 나눠드려요.</p><div class="${unk > 0 ? 'two' : ''}" style="margin-top:14px"><button class="btn" id="paste">사진으로 넣기</button>${unk > 0 ? '<button class="btn q" id="unk">직접 나누기</button>' : ''}</div></div>` : ''}
     ${list.length ? `<div class="panel">${list.map(([c, a]) => `<button class="r" data-cat="${esc(c)}"><span class="ico">${catIc(c)}</span><span class="g"><span style="display:flex;justify-content:space-between;gap:8px"><b>${esc(c)}</b><span class="v">${won(a)}</span></span>${a > 0 ? `<span class="track"><i style="width:${a / max * 100}%"></i></span>` : ''}</span></button>`).join('')}</div>` : ''}
     ${often.length ? `<div class="page" style="padding-bottom:8px"><h2>자주 간 곳</h2></div><div class="panel">${often.map(([n, s]) => `<div class="r"><span class="ico">${catIc(s.c)}</span><span class="g"><b>${esc(n)}</b><span class="sub">${s.n}번</span></span><span class="v">${won(s.a)}</span></div>`).join('')}</div>` : ''}`;
   $('#pv').onclick = () => { back++; render(); }; $('#nx').onclick = () => { back--; render(); };
