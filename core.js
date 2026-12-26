@@ -19,11 +19,11 @@
 
   /* k월 월급에서 나가는 카드 이용기간: 앞 달에 시작한 한 달치 */
   const cycleFor = (card, k) => ({ s: inMonth(k - 1, card.cyc), e: inMonth(k, card.cyc) - 1 });
-  /* 현금은 월급날 사이에 쓴 만큼 다음 월급에서 뺀다 */
-  const cashFor = (S, k) => ({ s: inMonth(k - 1, S.payday), e: inMonth(k, S.payday) - 1 });
+  /* 현금은 기준 카드와 같은 기간으로 센다. 카드가 없으면 월급날 사이로 센다. */
+  const cashFor = (S, k) => S.cards.length ? cycleFor({ cyc: Math.min(...S.cards.map(c => c.cyc)) }, k) : { s: inMonth(k - 1, S.payday), e: inMonth(k, S.payday) - 1 };
   const cashMonth = (S, n) => mi(span(n, S.payday).e + 1);
-  /* 지금 쓰는 돈이 나갈 월급. 아직 마감되지 않은 카드가 있는 가장 가까운 달 */
-  const focus = (S, now) => S.cards.length ? Math.min(...S.cards.map(c => mi(span(now, c.cyc).s) + 1)) : cashMonth(S, now);
+  /* 지금 보는 월급. 이용기간이 가장 먼저 시작하는 카드(예: 4일~3일)를 기준으로 넘어간다 */
+  const focus = (S, now) => S.cards.length ? Math.max(...S.cards.map(c => mi(span(now, c.cyc).s) + 1)) : cashMonth(S, now);
 
   /* 한 이용기간에 이 기록이 차지하는 금액. 할부는 산 달부터 매달 한 회분씩. */
   function portion(e, card, c) {
@@ -54,7 +54,7 @@
     const cards = S.cards.map(card => ({ card, ...cycleFor(card, k), a: by(card.id) }));
     const cash = by('cash'), spent = sum(cards, c => c.a) + cash, fixed = sum(S.fixed, f => f.a);
     const left = S.income - S.savings - fixed - spent;
-    const end = cards.length ? Math.max(...cards.map(c => c.e)) : cashFor(S, k).e;
+    const end = cards.length ? Math.min(...cards.map(c => c.e)) : cashFor(S, k).e;
     const days = end - now + 1;
     return { k, pay: inMonth(k, S.payday), cards, cash, spent, fixed, left, end, days, daily: days > 0 ? Math.max(0, Math.floor(left / days)) : 0 };
   }

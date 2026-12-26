@@ -97,12 +97,14 @@ const settle = () => requestAnimationFrame(() => requestAnimationFrame(() => $$(
 function home() {
   const now = C.today(), k = C.focus(S, now) + look, q = C.summary(S, k, now), over = Math.max(0, -q.left), kept = Math.max(0, S.savings - over);
   const stale = S.cards.length ? now - Math.min(...S.cards.map(c => c.synced)) : 0;
+  /* 기준 날짜는 넘어갔지만 이전 월급에서 아직 나가고 있는 카드 */
+  const open1 = S.cards.filter(c => C.cycleFor(c, k - 1).e >= now), openNow = q.cards.filter(c => c.e >= now).map(c => c.card.name);
   const top = over
     ? layer('left', 'left over', 1, `<p>쓸 돈을 넘겼어요</p><div class="big num">${fmt(over)}<span>원</span></div><div class="day">${mon(k)} 저축이 ${fmt(Math.min(over, S.savings))}원 줄어요</div>`, 'div')
-    : layer('left', 'left', Math.max(1, q.left), `<p>${look ? '아직 정해지지 않은 돈' : '더 쓸 수 있는 돈'}</p><div class="big num" id="big">${fmt(q.left)}<span>원</span></div><div class="day">${look ? '할부와 고정비는 미리 뺐어요' : `${md(q.end)}까지 하루 ${won(Math.floor(q.daily / 100) * 100)}`}</div>`, 'div');
-  const spent = q.cards.map(c => layer(c.card.id, 'spent', c.a, `<span><b>${esc(c.card.name)}</b><small>${!look && c.e < now ? `마감됨, 지금 쓰면 ${mon(k + 1)} 월급에서` : `${md(c.s)}~${md(c.e)}`}</small></span>${won(c.a)}`)).join('');
+    : layer('left', 'left', Math.max(1, q.left), `<p>${look > 0 ? '아직 정해지지 않은 돈' : '더 쓸 수 있는 돈'}</p><div class="big num" id="big">${fmt(q.left)}<span>원</span></div><div class="day">${look < 0 ? `${esc(openNow.join(', '))} 지출만 더해져요` : look ? '할부와 고정비는 미리 뺐어요' : `${md(q.end)}까지 하루 ${won(Math.floor(q.daily / 100) * 100)}`}</div>`, 'div');
+  const spent = q.cards.map(c => layer(c.card.id, 'spent', !look && c.s > now ? Math.max(1, c.a) : c.a, `<span><b>${esc(c.card.name)}</b><small>${!look && c.s > now ? `${md(c.s - 1)}까지는 ${mon(k - 1)} 월급에서` : `${md(c.s)}~${md(c.e)}${c.e < now ? ' 마감' : ''}`}</small></span>${won(c.a)}`)).join('');
   app.innerHTML = `
-    <header class="head"><button class="ib" id="pv" aria-label="이전 월급" ${look ? '' : 'disabled'}>${ic('left')}</button><div class="mid"><b>${mon(k)} 월급</b><div class="sub">${md(q.pay)}, ${won(S.income)}</div></div><button class="ib" id="nx" aria-label="다음 월급" ${look < 24 ? '' : 'disabled'}>${ic('right')}</button></header>
+    <header class="head"><button class="ib" id="pv" aria-label="이전 월급" ${look > 0 || (!look && open1.length) ? '' : 'disabled'}>${ic('left')}</button><div class="mid"><b>${mon(k)} 월급</b><div class="sub">${md(q.pay)}, ${won(S.income)}</div></div><button class="ib" id="nx" aria-label="다음 월급" ${look < 24 ? '' : 'disabled'}>${ic('right')}</button></header>
     <div class="pay ${demo ? 'd' : ''}">${top}${spent}${layer('cash', 'spent', q.cash, `<b>현금</b>${won(q.cash)}`)}${layer('fix', 'fix', q.fixed, `<b>고정비</b>${won(q.fixed)}`)}${layer('save', 'save', kept, `<span class="ic">${ic('lock')}<b>저축</b></span><span>${over ? `<s>${fmt(S.savings)}원</s>` : ''}${won(kept)}</span>`)}</div>
     <div class="cta">${look ? `<button class="btn q" id="now">이번 월급으로 돌아가기</button>` : !S.cards.length ? '<button class="btn" id="sync">카드 추가하기</button>' : stale ? `<button class="btn" id="sync">${ic('sync')}카드값 맞추기 (${stale}일 전)</button>` : `<button class="btn q" id="sync">${ic('check')}오늘 카드값까지 맞췄어요</button>`}</div>`;
   settle();
@@ -267,7 +269,10 @@ function reviewForm(recs, card) {
   form(`${recs.length}건을 찾았어요`, `<p class="sub">잘못 읽은 건은 체크를 빼주세요. 분류를 고치면 다음부터 기억해요.</p>${recs.map((r, i) => `<div class="it"><label><input type="checkbox" name="on${i}" ${r.on ? 'checked' : ''}><span class="g">${esc(r.name)}<br><span class="sub">${r.date == null ? '날짜를 못 읽어 오늘로 적어요' : md(r.date)}${r.months && card !== 'cash' ? `, ${r.months}개월 할부` : ''}${r.dup ? ', 이미 있는 기록' : ''}${r.cancel ? ', 취소된 결제' : ''}</span></span>${won(r.a)}</label>
     <select name="cat${i}" aria-label="${esc(r.name)} 분류"><option value="">분류 안 함</option>${C.CATS.map(c => `<option ${!r.fx && c === r.cat ? 'selected' : ''}>${c}</option>`).join('')}${r.fx ? '<option value="#fixed" selected>고정비</option>' : ''}</select></div>`).join('')}`, v => {
     if (!recs.some((r, i) => v['on' + i].checked)) return toastEl.hidden = true, close();
-    close(); tab = 'where'; back = 0;
+    close(); tab = 'where';
+    /* 방금 넣은 내역이 보이는 달로 간다 */
+    const c = S.cards.find(x => x.id === card), ds = recs.filter((r, i) => v['on' + i].checked).map(r => r.date ?? C.today());
+    back = c ? Math.max(0, C.focus(S, C.today()) - C.mi(C.span(Math.max(...ds), c.cyc).s) - 1) : 0;
     commit(() => recs.forEach((r, i) => {
       if (!v['on' + i].checked) return;
       const cv = v['cat' + i].value, d = r.date ?? C.today(), inst = r.months && card !== 'cash', fx = cv === '#fixed' ? r.fx : null;
@@ -284,7 +289,7 @@ function where() {
   es.forEach(({ e, a }) => { const c = e.cat || UNKNOWN; by[c] = (by[c] || 0) + a; });
   const total = C.sum(es, x => x.a), unk = by[UNKNOWN] || 0, list = Object.entries(by).filter(x => x[0] !== UNKNOWN).sort((a, b) => b[1] - a[1]), max = Math.max(1, ...list.map(x => x[1]));
   const shops = {}; es.forEach(({ e, a }) => { if (e.kind === 'item' && e.name && a > 0) { const s = shops[e.name] = shops[e.name] || { n: 0, a: 0, c: e.cat }; s.n++; s.a += a; } });
-  const often = Object.entries(shops).filter(x => x[1].n > 1).sort((a, b) => b[1].a - a[1].a).slice(0, 5), older = back < 24 && S.entries.some(e => e.from < C.inMonth(k - 1, 1));
+  const often = Object.entries(shops).filter(x => x[1].n > 1).sort((a, b) => b[1].a - a[1].a).slice(0, 5), older = back < 24 && (S.entries.some(e => e.from < C.inMonth(k - 1, 1)) || S.cards.some(c => C.recorded(S, c, C.cycleFor(c, k - 1))));
   app.innerHTML = `<header class="head"><button class="ib" id="pv" aria-label="이전 월급" ${older ? '' : 'disabled'}>${ic('left')}</button><div class="mid"><b>${mon(k)} 월급에서 나갈 지출</b></div><button class="ib" id="nx" aria-label="다음 월급" ${back ? '' : 'disabled'}>${ic('right')}</button></header>
     <div class="page"><div class="sum">${fmt(total)}<span>원</span></div><p class="sub">고정비를 뺀 금액이에요</p></div>
     ${unk > 0 || !es.length ? `<div class="miss"><h2>${es.length ? `${fmt(unk)}원은 어디에 썼는지 몰라요` : '아직 기록이 없어요'}</h2><p class="sub">카드 이용내역을 붙여넣으면 자동으로 나눠드려요.</p><div class="${unk > 0 ? 'two' : ''}" style="margin-top:14px"><button class="btn" id="paste">내역 붙여넣기</button>${unk > 0 ? '<button class="btn q" id="unk">직접 나누기</button>' : ''}</div></div>` : ''}
