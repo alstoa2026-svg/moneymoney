@@ -2,7 +2,16 @@ const C = Core, KEY = 'card-money-v2', $ = s => document.querySelector(s), $$ = 
 const app = $('#app'), sheet = $('#sheet'), nav = $('#tabs'), toastEl = $('#toast');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ICONS['기타']}</svg>`;
-const catIc = c => ic(c ? ({ '카페·간식': '카페', '병원·약': '병원', '문화·여가': '문화', '취소·조정': 'sync' })[c] || c : 'unknown');
+const BASE_IC = { '카페·간식': '카페', '병원·약': '병원', '문화·여가': '문화' };
+/* 분류: n 이름, i 아이콘, b 자동 분류가 알아보는 원래 이름 */
+const defCats = () => C.CATS.map(n => ({ n, i: BASE_IC[n] || n, b: n }));
+const names = () => S.cats.map(c => c.n);
+const catIc = c => ic(!c ? 'unknown' : c === '취소·조정' ? 'sync' : (S.cats.find(x => x.n === c) || {}).i || '기타');
+const guess = name => {
+  const k = C.key(name);
+  if (Object.prototype.hasOwnProperty.call(S.rules, k)) return S.rules[k];
+  const b = C.guess(name); return b ? (S.cats.find(c => c.b === b) || {}).n ?? null : null;
+};
 const fmt = n => (n < 0 ? '−' : '') + Math.abs(Math.round(n)).toLocaleString('ko-KR');
 const won = n => `<span class="num">${fmt(n)}원</span>`;
 const mon = k => `${k % 12 + 1}월`;
@@ -13,11 +22,12 @@ const fromIso = s => { const [y, m, d] = s.split('-').map(Number); return C.ymd(
 const cyc = d => d === 1 ? '매달 1일~말일' : `${d}일~다음 달 ${d - 1}일`;
 let seq = 0; const id = () => Date.now().toString(36) + (seq++).toString(36);
 const newCard = (name, cyc) => ({ id: id(), name, cyc, start: C.today(), synced: C.today(), cur: null });
-const blank = () => ({ v: 2, income: 0, savings: 0, payday: 25, fixed: [], cards: [newCard('카드 1', 4), newCard('카드 2', 9)], entries: [], rules: {}, ready: false, backup: null });
+const blank = () => ({ v: 2, income: 0, savings: 0, payday: 25, fixed: [], cards: [newCard('카드 1', 4), newCard('카드 2', 9)], entries: [], rules: {}, cats: defCats(), ready: false, backup: null });
 const UNKNOWN = '아직 모르는 돈';
 
 let S, demo = false, tab = 'home', step = 0, look = 0, back = 0, peek = false, toastT, broken = false, real = null, shown = {};
 try { S = JSON.parse(localStorage.getItem(KEY)) || blank(); } catch { S = blank(); broken = true; }
+if (!Array.isArray(S.cats) || !S.cats.length) S.cats = defCats();
 const save = () => { if (demo) return true; try { localStorage.setItem(KEY, JSON.stringify(S)); return true; } catch { return false; } };
 function commit(fn, msg) {
   const before = JSON.stringify(S), r = fn();
@@ -167,9 +177,9 @@ function syncFlow(only) {
 /* 뭉뚱그린 금액을 분류로 나누기 */
 function splitQueue(ids) {
   const l = S.entries.find(e => e.id === ids[0]); if (!l) return ids.length > 1 ? splitQueue(ids.slice(1)) : close();
-  const v = {}; let cur = C.CATS[0];
+  const v = {}; let cur = names()[0];
   open('어디에 썼나요?', `<p class="sub">${esc(cardName(l.card))}, ${range(l)}에 쓴 ${won(l.a)}</p>
-    <div class="tiles">${C.CATS.map(c => `<button type="button" data-c="${c}">${catIc(c)}<span></span></button>`).join('')}</div><div id="amt"></div><div class="hint" id="hint" style="min-height:26px"></div>${padHtml}<button class="btn" id="ok">저장</button>`);
+    <div class="tiles">${names().map(c => `<button type="button" data-c="${esc(c)}">${catIc(c)}<span></span></button>`).join('')}</div><div id="amt"></div><div class="hint" id="hint" style="min-height:26px"></div>${padHtml}<button class="btn" id="ok">저장</button>`);
   const used = () => C.sum(Object.values(v), x => +x || 0);
   const draw = () => {
     $$('[data-c]', sheet).forEach(b => { const c = b.dataset.c; b.setAttribute('aria-pressed', c === cur); b.classList.toggle('has', +v[c] > 0); b.querySelector('span').textContent = +v[c] ? fmt(+v[c]) : c; });
@@ -193,7 +203,7 @@ function quick(card) {
   let v = '', cat = null, d = C.today(), inc = false; const cash = card === 'cash';
   open(cash ? '현금으로 쓴 돈' : '한 건 적기', `<div id="amt" aria-live="polite"></div>
     ${cash ? '' : `<div class="chips">${S.cards.map(c => `<button type="button" class="ch" data-p="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>`}
-    <div class="chips">${C.CATS.map(c => `<button type="button" class="ch" data-c="${c}" aria-pressed="false">${catIc(c)}${c}</button>`).join('')}</div>
+    <div class="chips">${names().map(c => `<button type="button" class="ch" data-c="${esc(c)}" aria-pressed="false">${catIc(c)}${esc(c)}</button>`).join('')}</div>
     <div class="chips"><label class="ch"><span id="dt"></span><input type="date" id="date" aria-label="날짜" value="${isoOf(d)}" max="${isoOf(d)}"></label><button type="button" class="ch" id="inc" aria-pressed="false">맞춘 카드값에 이미 있어요</button></div>
     ${padHtml}<button class="btn" id="ok">저장</button>`);
   const draw = () => {
@@ -218,18 +228,20 @@ function quick(card) {
 }
 function editForm(e) {
   const single = e.from === e.to, plain = e.kind === 'item' || e.kind === 'inst';
+  const same = e.name ? S.entries.filter(x => x.id !== e.id && x.kind !== 'fixed' && x.name && C.key(x.name) === C.key(e.name)) : [];
   let cat = e.cat;
   const f = form('기록 수정', `${label('a', e.kind === 'inst' ? '할부 전체 금액' : '금액')}${e.a < 0 ? `<p>${won(e.a)}</p>` : money('a', e.a)}
-    <label class="f">분류</label><div class="chips w">${C.CATS.map(c => `<button type="button" class="ch" data-c="${c}" aria-pressed="${c === cat}">${catIc(c)}${c}</button>`).join('')}</div>
+    <label class="f">분류</label><div class="chips w">${names().map(c => `<button type="button" class="ch" data-c="${esc(c)}" aria-pressed="${c === cat}">${catIc(c)}${esc(c)}</button>`).join('')}</div>
     ${label('name', '메모')}${text('name', e.name, '안 적어도 돼요')}${label('card', '결제 수단')}<select id="card" name="card">${cardOpts(e.card)}</select>
     ${plain ? `${label('months', '할부')}<select id="months" name="months"><option value="1">일시불</option>${Array.from({ length: 59 }, (_, i) => `<option value="${i + 2}" ${e.kind === 'inst' && e.months === i + 2 ? 'selected' : ''}>${i + 2}개월</option>`).join('')}</select>` : ''}
-    ${single ? `${label('date', '날짜')}<input type="date" id="date" name="date" value="${isoOf(e.from)}" max="${isoOf(C.today())}">` : `<p class="sub" style="margin-top:16px">${range(e)}에 쓴 돈이에요.</p>`}`, v => {
+    ${single ? `${label('date', '날짜')}<input type="date" id="date" name="date" value="${isoOf(e.from)}" max="${isoOf(C.today())}">` : `<p class="sub" style="margin-top:16px">${range(e)}에 쓴 돈이에요.</p>`}${same.length ? check('all', `같은 가게 ${same.length}건의 분류도 함께 바꾸기`, true) : ''}`, v => {
     const a = e.a < 0 ? e.a : digits(v.a.value), d = single && v.date.value ? fromIso(v.date.value) : e.from;
     if (!a) return fail(v.a, '금액을 적어주세요.'); if (d > C.today()) return fail(v.date, '오늘까지의 날짜만 넣을 수 있어요.');
     close();
     commit(() => {
       const o = { a, cat, card: v.card.value, name: v.name.value.trim(), from: d, to: single ? d : e.to };
       if (plain) { const m = o.card === 'cash' ? 1 : +v.months.value; o.kind = m > 1 ? 'inst' : 'item'; o.months = m; }
+      if (cat !== e.cat && v.all?.checked) same.forEach(x => { x.cat = cat; });
       Object.assign(S.entries.find(x => x.id === e.id), o); if (cat && o.name) S.rules[C.key(o.name)] = cat;
     }, '고쳤어요.');
   }, ['기록 삭제', () => { close(); commit(() => { S.entries = S.entries.filter(x => x.id !== e.id); }, '기록을 지웠어요.'); }]);
@@ -244,7 +256,7 @@ function instForm(card) {
     close();
     commit(() => {
       const c = S.cards.find(x => x.id === v.card.value), d = C.span(C.today(), c.cyc).s, name = v.name.value.trim() || '할부';
-      const it = { id: id(), kind: 'inst', a: a * months, months, from: d, to: d, card: c.id, cat: C.guess(name, S.rules), name };
+      const it = { id: id(), kind: 'inst', a: a * months, months, from: d, to: d, card: c.id, cat: guess(name), name };
       if (v.inc.checked) C.carve(S, it); S.entries.push(it);
     }, `${months}번으로 나눠 적었어요.`);
   });
@@ -325,13 +337,13 @@ async function readPhotos(files, card) {
 function reviewForm(recs, card, photo) {
   const have = {}; S.entries.filter(e => e.card === card && e.kind !== 'lump').forEach(e => { const k = e.from + '|' + e.a; have[k] = (have[k] || 0) + 1; });
   recs.forEach(r => {
-    r.date = r.date ?? null; r.cat = C.guess(r.name, S.rules); r.fx = S.fixed.find(x => x.card === card && x.a === r.a);
+    r.date = r.date ?? null; r.cat = guess(r.name); r.fx = S.fixed.find(x => x.card === card && x.a === r.a);
     const k = r.date + '|' + r.a; r.dup = have[k] > 0; if (r.dup) have[k]--; r.on = !r.cancel && !r.dup && !r.overlap;
   });
   const f = form(`${recs.length}건을 찾았어요`, `<p class="sub">${photo ? '사진과 금액이 같은지 확인해주세요. 금액과 날짜는 눌러서 고칠 수 있어요.' : '잘못 읽은 건은 체크를 빼주세요.'} 분류를 고치면 다음부터 기억해요.</p>${recs.map((r, i) => `<div class="it"><label><input type="checkbox" name="on${i}" ${r.on ? 'checked' : ''}><span class="g">${esc(r.name)}${r.months && card !== 'cash' ? ` <span class="sub">${r.months}개월 할부</span>` : ''}</span></label>
     ${r.dup || r.cancel || r.overlap ? `<p class="sub" style="padding-left:36px">${r.cancel ? '취소된 결제예요' : r.dup ? '이미 있는 기록이에요' : '다른 사진과 겹쳐 보여요'}</p>` : ''}
     <div class="three"><span class="ch"><span data-dt="${i}"></span><input type="date" name="date${i}" aria-label="${esc(r.name)} 날짜" value="${isoOf(r.date ?? C.today())}" max="${isoOf(C.today())}"></span><div class="won"><input name="amt${i}" data-won inputmode="numeric" autocomplete="off" aria-label="${esc(r.name)} 금액" value="${fmt(r.a)}"></div></div>
-    <select name="cat${i}" aria-label="${esc(r.name)} 분류"><option value="">분류 안 함</option>${C.CATS.map(c => `<option ${!r.fx && c === r.cat ? 'selected' : ''}>${c}</option>`).join('')}${r.fx ? '<option value="#fixed" selected>고정비</option>' : ''}</select></div>`).join('')}<div class="r tot"><span class="g"><b>고른 내역 합계</b></span><span class="v" id="tot"></span></div>`, v => {
+    <select name="cat${i}" aria-label="${esc(r.name)} 분류"><option value="">분류 안 함</option>${names().map(c => `<option value="${esc(c)}" ${!r.fx && c === r.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}${r.fx ? '<option value="#fixed" selected>고정비</option>' : ''}</select></div>`).join('')}<div class="r tot"><span class="g"><b>고른 내역 합계</b></span><span class="v" id="tot"></span></div>`, v => {
     for (let i = 0; i < recs.length; i++) if (v['on' + i].checked) {
       if (!digits(v['amt' + i].value)) return fail(v['amt' + i], '금액을 적어주세요.');
       if (v['date' + i].value && fromIso(v['date' + i].value) > C.today()) return fail(v['amt' + i], '오늘까지의 날짜만 넣을 수 있어요.');
@@ -368,8 +380,10 @@ function where() {
     <div class="page"><div class="sum">${fmt(total)}<span>원</span></div><p class="sub">고정비를 뺀 금액이에요</p></div>
     ${unk > 0 || !es.length ? `<div class="miss"><h2>${es.length ? `${fmt(unk)}원은 어디에 썼는지 몰라요` : '아직 기록이 없어요'}</h2><p class="sub">카드 이용내역 스크린샷을 넣으면 자동으로 나눠드려요.</p><div class="${unk > 0 ? 'two' : ''}" style="margin-top:14px"><button class="btn" id="paste">사진으로 넣기</button>${unk > 0 ? '<button class="btn q" id="unk">직접 나누기</button>' : ''}</div></div>` : ''}
     ${list.length ? `<div class="panel">${list.map(([c, a]) => `<button class="r" data-cat="${esc(c)}"><span class="ico">${catIc(c)}</span><span class="g"><span style="display:flex;justify-content:space-between;gap:8px"><b>${esc(c)}</b><span class="v">${won(a)}</span></span>${a > 0 ? `<span class="track"><i style="width:${a / max * 100}%"></i></span>` : ''}</span></button>`).join('')}</div>` : ''}
+    <button class="btn t" id="cats" style="margin-bottom:12px">${ic('pen')}분류 편집</button>
     ${often.length ? `<div class="page" style="padding-bottom:8px"><h2>자주 간 곳</h2></div><div class="panel">${often.map(([n, s]) => `<div class="r"><span class="ico">${catIc(s.c)}</span><span class="g"><b>${esc(n)}</b><span class="sub">${s.n}번</span></span><span class="v">${won(s.a)}</span></div>`).join('')}</div>` : ''}`;
   $('#pv').onclick = () => { back++; render(); }; $('#nx').onclick = () => { back--; render(); };
+  $('#cats').onclick = catSheet;
   if ($('#paste')) $('#paste').onclick = pasteForm;
   const show = c => listSheet(c, es.filter(x => (x.e.cat || UNKNOWN) === c));
   if ($('#unk')) $('#unk').onclick = () => show(UNKNOWN);
@@ -452,15 +466,56 @@ function fixedForm(x) {
 const saveCheck = v => v >= S.income ? '저축은 월급보다 적어야 해요' : '';
 const editSavings = () => askAmount('매달 저축할 돈', '월급에서 가장 먼저 떼어둘게요.', S.savings, v => commit(() => { S.savings = v; }, '저축을 바꿨어요.'), saveCheck);
 
+/* ---------- 지출 분류 편집 ---------- */
+const CAT_MAX = 20;
+const CAT_IC = ['식비', '배달', '카페', '장보기', '교통', '쇼핑', '생활', '병원', '문화', '구독', 'gift', 'people', 'baby', 'paw', 'car', 'plane', 'gym', 'hair', 'book', 'game', 'wine', 'phone', 'shirt', 'plant', 'heart', 'school', 'cash', '기타'];
+const CAT_LB = { gift: '선물', people: '모임', baby: '육아', paw: '반려동물', car: '자동차', plane: '여행', gym: '운동', hair: '미용', book: '책', game: '게임', wine: '술', phone: '통신', shirt: '옷', plant: '식물', heart: '하트', school: '교육', cash: '돈' };
+function catSheet() {
+  open('지출 분류', `<p class="sub">눌러서 바꾸거나 지울 수 있어요. 새 분류는 맨 아래에서 추가해요.</p>${S.cats.map((c, i) => `<div class="r"><button type="button" class="catb" data-k="${i}"><span class="ico">${ic(c.i)}</span><b>${esc(c.n)}</b></button><button type="button" class="ib" data-up="${i}" aria-label="${esc(c.n)} 위로" ${i ? '' : 'disabled'}>${ic('up')}</button><button type="button" class="ib" data-dn="${i}" aria-label="${esc(c.n)} 아래로" ${i < S.cats.length - 1 ? '' : 'disabled'}>${ic('down')}</button></div>`).join('')}
+    <div class="stack">${S.cats.length < CAT_MAX ? `<button class="btn" id="add">${ic('plus')}분류 추가</button>` : '<p class="sub">분류는 20개까지 만들 수 있어요.</p>'}</div>`);
+  const move = (i, d) => { const y = sheet.scrollTop; commit(() => { const [c] = S.cats.splice(i, 1); S.cats.splice(i + d, 0, c); }); catSheet(); sheet.scrollTop = y; };
+  $$('[data-k]', sheet).forEach(b => b.onclick = () => catForm(S.cats[b.dataset.k]));
+  $$('[data-up]', sheet).forEach(b => b.onclick = () => move(+b.dataset.up, -1)); $$('[data-dn]', sheet).forEach(b => b.onclick = () => move(+b.dataset.dn, 1));
+  if ($('#add')) $('#add').onclick = () => catForm();
+}
+function catForm(c) {
+  const n = !c, was = c && c.n; let i = c ? c.i : 'gift';
+  const f = form(n ? '분류 추가' : '분류 수정', `${label('name', '이름')}<input id="name" name="name" value="${esc(was)}" placeholder="예: 데이트, 반려동물" maxlength="10" autocomplete="off">
+    <label class="f">아이콘</label><div class="ics">${CAT_IC.map(k => `<button type="button" data-i="${k}" aria-label="${CAT_LB[k] || k}" aria-pressed="${k === i}">${ic(k)}</button>`).join('')}</div>`, v => {
+    const name = v.name.value.trim().replace(/\s+/g, ' ');
+    if (!name) return fail(v.name, '이름을 적어주세요.');
+    if (S.cats.some(x => x !== c && x.n === name) || [UNKNOWN, '취소·조정'].includes(name)) return fail(v.name, '이미 쓰고 있는 이름이에요.');
+    commit(() => {
+      if (n) return void S.cats.push({ n: name, i, b: C.CATS.includes(name) && !S.cats.some(x => x.b === name) ? name : null });
+      const o = S.cats.find(x => x.n === was); o.n = name; o.i = i; swapCat(was, name);
+    });
+    catSheet();
+  }, n || S.cats.length < 2 ? null : ['분류 삭제', () => delCat(was)]);
+  $$('[data-i]', f).forEach(b => b.onclick = () => { i = b.dataset.i; $$('[data-i]', f).forEach(x => x.setAttribute('aria-pressed', x === b)); });
+}
+/* 기록과 가게별로 기억한 분류를 함께 옮긴다. to가 null이면 모르는 돈으로 돌린다. */
+function swapCat(from, to) {
+  S.entries.forEach(e => { if (e.cat === from) e.cat = to; });
+  for (const k of Object.keys(S.rules)) if (S.rules[k] === from) { if (to) S.rules[k] = to; else delete S.rules[k]; }
+}
+function delCat(name) {
+  const cnt = S.entries.filter(e => e.cat === name).length;
+  form(`${esc(name)} 삭제`, cnt ? `<p class="sub">이 분류로 적은 기록 ${cnt}건은 지워지지 않아요.</p>${label('to', '기록을 어디로 옮길까요?')}<select id="to" name="to">${names().filter(x => x !== name).map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}<option value="">${UNKNOWN}</option></select>` : '<p>이 분류로 적은 기록은 없어요.</p>', v => {
+    const to = cnt ? v.to.value || null : null;
+    close(); commit(() => { S.cats = S.cats.filter(c => c.n !== name); swapCat(name, to); }, '분류를 지웠어요.');
+  });
+  sheet.querySelector('form .btn').textContent = '삭제하기';
+}
+
 /* ---------- 설정 ---------- */
 function settings() {
   const row = (i, t, v, k) => `<button class="r" data-s="${k}"><span class="ico">${ic(i)}</span><span class="g"><b>${t}</b></span><span class="sub">${v}</span>${ic('right')}</button>`;
   app.innerHTML = `<div class="page"><h1>설정</h1></div>
-    <div class="panel">${row('cash', '월급', won(S.income), 'inc')}${row('inst', '월급날', `매달 ${S.payday === 31 ? '말일' : S.payday + '일'}`, 'day')}${row('lock', '저축', won(S.savings), 'sav')}${row('receipt', '고정비', `${S.fixed.length}개`, 'fix')}</div>
+    <div class="panel">${row('cash', '월급', won(S.income), 'inc')}${row('inst', '월급날', `매달 ${S.payday === 31 ? '말일' : S.payday + '일'}`, 'day')}${row('lock', '저축', won(S.savings), 'sav')}${row('receipt', '고정비', `${S.fixed.length}개`, 'fix')}${row('where', '지출 분류', `${S.cats.length}개`, 'cat')}</div>
     <div class="panel">${row('bell', '매일 밤 9시 알림', pushKey() ? '켜짐' : '꺼짐', 'push')}</div>
     <div class="panel">${row('share', '백업 저장', S.backup ? md(S.backup) : '아직 안 함', 'exp')}${row('sync', '백업 불러오기', '', 'imp')}</div>
     <div class="page"><p class="sub">기록은 이 휴대폰에만 저장돼요. 앱을 지우면 함께 사라지니 가끔 백업해주세요.</p></div>`;
-  const go = { inc: () => askAmount('월급', '통장에 실제로 들어오는 금액이에요.', S.income, v => commit(() => { S.income = v; }, '월급을 바꿨어요.'), v => v <= S.savings ? '월급은 저축보다 많아야 해요' : ''), sav: editSavings, fix: fixedSheet, push: pushSheet, exp: backup, imp: restore,
+  const go = { inc: () => askAmount('월급', '통장에 실제로 들어오는 금액이에요.', S.income, v => commit(() => { S.income = v; }, '월급을 바꿨어요.'), v => v <= S.savings ? '월급은 저축보다 많아야 해요' : ''), sav: editSavings, fix: fixedSheet, cat: catSheet, push: pushSheet, exp: backup, imp: restore,
     day: () => { open('월급날', dayGrid(S.payday)); $$('[data-day]', sheet).forEach(b => b.onclick = () => { close(); commit(() => { S.payday = +b.dataset.day; }, '월급날을 바꿨어요.'); }); } };
   $$('[data-s]').forEach(b => b.onclick = go[b.dataset.s]);
 }
@@ -516,7 +571,7 @@ function restore() {
     try {
       const d = JSON.parse(await i.files[0].text()), num = Number.isFinite;
       if (d.v !== 2 || !num(d.income) || !num(d.savings) || !(d.payday >= 1 && d.payday <= 31) || !Array.isArray(d.cards) || !Array.isArray(d.fixed) || !Array.isArray(d.entries)
-        || !d.cards.every(c => num(c.start) && num(c.synced) && num(c.cur) && c.cyc >= 1 && c.cyc <= 31) || !d.entries.every(e => num(e.a) && num(e.from) && num(e.to)) || !d.fixed.every(x => num(x.a))) throw 0;
+        || !d.cards.every(c => num(c.start) && num(c.synced) && num(c.cur) && c.cyc >= 1 && c.cyc <= 31) || !d.entries.every(e => num(e.a) && num(e.from) && num(e.to)) || !d.fixed.every(x => num(x.a)) || (d.cats && !(Array.isArray(d.cats) && d.cats.length && d.cats.every(c => c && typeof c.n === 'string' && c.n)))) throw 0;
       demo = false; commit(() => { S = { ...blank(), ...d, ready: true }; }, '백업을 불러왔어요.');
     } catch { toast('이 앱의 백업 파일이 아니에요.'); }
   };
