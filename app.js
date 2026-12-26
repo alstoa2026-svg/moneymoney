@@ -457,12 +457,51 @@ function settings() {
   const row = (i, t, v, k) => `<button class="r" data-s="${k}"><span class="ico">${ic(i)}</span><span class="g"><b>${t}</b></span><span class="sub">${v}</span>${ic('right')}</button>`;
   app.innerHTML = `<div class="page"><h1>설정</h1></div>
     <div class="panel">${row('cash', '월급', won(S.income), 'inc')}${row('inst', '월급날', `매달 ${S.payday === 31 ? '말일' : S.payday + '일'}`, 'day')}${row('lock', '저축', won(S.savings), 'sav')}${row('receipt', '고정비', `${S.fixed.length}개`, 'fix')}</div>
+    <div class="panel">${row('bell', '매일 밤 9시 알림', pushKey() ? '켜짐' : '꺼짐', 'push')}</div>
     <div class="panel">${row('share', '백업 저장', S.backup ? md(S.backup) : '아직 안 함', 'exp')}${row('sync', '백업 불러오기', '', 'imp')}</div>
-    <div class="page"><p class="sub">기록은 이 휴대폰에만 저장돼요. 앱을 지우면 함께 사라지니 가끔 백업해주세요.</p><p class="sub" style="margin-top:10px">Siri에게 "매주 일요일 밤 9시에 카드값 맞추기 알려줘"라고 말해두면 잊지 않아요.</p></div>`;
-  const go = { inc: () => askAmount('월급', '통장에 실제로 들어오는 금액이에요.', S.income, v => commit(() => { S.income = v; }, '월급을 바꿨어요.'), v => v <= S.savings ? '월급은 저축보다 많아야 해요' : ''), sav: editSavings, fix: fixedSheet, exp: backup, imp: restore,
+    <div class="page"><p class="sub">기록은 이 휴대폰에만 저장돼요. 앱을 지우면 함께 사라지니 가끔 백업해주세요.</p></div>`;
+  const go = { inc: () => askAmount('월급', '통장에 실제로 들어오는 금액이에요.', S.income, v => commit(() => { S.income = v; }, '월급을 바꿨어요.'), v => v <= S.savings ? '월급은 저축보다 많아야 해요' : ''), sav: editSavings, fix: fixedSheet, push: pushSheet, exp: backup, imp: restore,
     day: () => { open('월급날', dayGrid(S.payday)); $$('[data-day]', sheet).forEach(b => b.onclick = () => { close(); commit(() => { S.payday = +b.dataset.day; }, '월급날을 바꿨어요.'); }); } };
   $$('[data-s]').forEach(b => b.onclick = go[b.dataset.s]);
 }
+/* ---------- 매일 알림 ----------
+   열쇠는 이 휴대폰에서 만들어 GitHub의 비밀 칸(PUSH_KEY)에만 넣는다. 보내는 쪽은 scripts/push.mjs */
+const PUSH = 'card-money-push';
+const pushKey = () => { try { return localStorage.getItem(PUSH); } catch { return null; } };
+const repoUrl = () => { const u = location.hostname.split('.')[0], p = location.pathname.split('/')[1]; return location.hostname.endsWith('.github.io') && p ? `https://github.com/${u}/${p}` : null; };
+async function pushSheet() {
+  const can = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  if (!can) return open('매일 밤 9시 알림', '<p>홈 화면 아이콘으로 연 앱에서만 켤 수 있어요. iOS 16.4 이상인지도 확인해주세요.</p>');
+  if (!pushKey()) {
+    open('매일 밤 9시 알림', `<p class="sub">카드값 맞출 시간을 알려드려요. 알림을 누르면 바로 맞추기 화면이 열려요.</p><div class="stack"><button class="btn" id="on">${ic('bell')}알림 켜기</button></div><div id="msg"></div>`);
+    $('#on').onclick = async () => {
+      $('#on').disabled = true;
+      try {
+        if (await Notification.requestPermission() !== 'granted') { $('#on').disabled = false; return note('알림이 꺼져 있어요. 아이폰 설정의 알림에서 남은월급을 허용해주세요.'); }
+        const reg = await navigator.serviceWorker.ready, old = await reg.pushManager.getSubscription(); if (old) await old.unsubscribe();
+        const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)) });
+        const { kty, crv, x, y, d } = await crypto.subtle.exportKey('jwk', pair.privateKey);
+        localStorage.setItem(PUSH, btoa(JSON.stringify({ endpoint: sub.endpoint, jwk: { kty, crv, x, y, d } })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
+        reg.showNotification('이 휴대폰에서 알림이 잘 보여요', { body: '이제 GitHub에 알림 키만 넣으면 돼요.', icon: 'icon-180.png' }).catch(() => {});
+        render(); pushSheet();
+      } catch (e) { console.warn(e); if ($('#on')) $('#on').disabled = false; note('알림을 켜지 못했어요. 인터넷 연결을 확인하고 다시 해주세요.'); }
+    };
+    return;
+  }
+  const url = repoUrl(), go = (p, t) => url ? `<a href="${url}${p}" target="_blank" rel="noopener">${t}</a>` : t;
+  open('GitHub에 키 넣기', `<p class="sub">처음 한 번만 하면 돼요. 이 키는 비밀번호 같은 것이니 다른 곳에는 붙여넣지 마세요.</p>
+    <div class="step"><span class="n">1</span><span>아래 버튼으로 알림 키를 복사해요</span></div><button class="btn" id="cp">${ic('paste')}알림 키 복사</button>
+    <div class="step"><span class="n">2</span><span>${go('/settings/secrets/actions/new', 'GitHub 비밀 칸')}을 열고 Name에 <b>PUSH_KEY</b>, Secret에 복사한 키를 넣고 저장해요</span></div>
+    <div class="step"><span class="n">3</span><span>${go('/actions/workflows/reminder.yml', '매일 알림')}에서 Run workflow를 눌러 시험해요</span></div><div id="msg"></div>
+    <div class="stack"><button class="btn q" data-done>다 했어요</button><button class="btn d" id="off">알림 끄기</button></div>`);
+  $('[data-done]').onclick = close;
+  $('#cp').onclick = async () => { try { await navigator.clipboard.writeText(pushKey()); $('#cp').innerHTML = `${ic('check')}복사했어요`; } catch { note('복사하지 못했어요. 다시 눌러주세요.'); } };
+  $('#off').onclick = async () => { try { const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (s) await s.unsubscribe(); } catch {} localStorage.removeItem(PUSH); close(); render(); toast('알림을 껐어요.'); };
+}
+/* 알림을 눌러 들어왔을 때 */
+const fromPush = () => { if (!S.ready || demo) return; tab = 'home'; look = 0; render(); S.cards.length && syncFlow(); };
+
 async function backup() {
   const name = `남은월급-${isoOf(C.today())}.json`, file = new File([JSON.stringify(S)], name, { type: 'application/json' });
   try {
@@ -553,4 +592,6 @@ function render() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !sheet.open && S.ready) render(); });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'sync' && !sheet.open) fromPush(); });
 render();
+if (new URLSearchParams(location.search).has('sync')) { history.replaceState(null, '', './'); fromPush(); }

@@ -1,0 +1,24 @@
+name: 매일 알림
+on:
+  schedule:
+    # 한국 시간 20:37에 시작해 21:00까지 기다렸다가 보낸다. GitHub 예약 실행이 늦어질 때를 대비한 여유다.
+    - cron: '37 11 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: reminder
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: 밤 9시까지 기다리기
+        if: github.event_name == 'schedule'
+        run: |
+          wait=$(( $(date -u -d '12:00' +%s) - $(date -u +%s) ))
+          if [ "$wait" -gt 0 ] && [ "$wait" -lt 1800 ]; then sleep "$wait"; fi
+      - name: 알림 보내기
+        env:
+          PUSH_KEY: ${{ secrets.PUSH_KEY }}
+        run: node scripts/push.mjs
