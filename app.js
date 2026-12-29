@@ -200,8 +200,9 @@ function splitQueue(ids) {
 
 /* ---------- 한 건 적기 ---------- */
 function quick(card) {
-  let v = '', cat = null, d = C.today(), inc = false; const cash = card === 'cash';
+  let v = '', cat = null, d = C.today(), inc = false, picked = false; const cash = card === 'cash';
   open(cash ? '현금으로 쓴 돈' : '한 건 적기', `<div id="amt" aria-live="polite"></div>
+    <input id="memo" class="memo" aria-label="메모" placeholder="메모 (예: 친구랑 점심)" maxlength="40" autocomplete="off" enterkeyhint="done">
     ${cash ? '' : `<div class="chips">${S.cards.map(c => `<button type="button" class="ch" data-p="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>`}
     <div class="chips">${names().map(c => `<button type="button" class="ch" data-c="${esc(c)}" aria-pressed="false">${catIc(c)}${esc(c)}</button>`).join('')}</div>
     <div class="chips"><label class="ch"><span id="dt"></span><input type="date" id="date" aria-label="날짜" value="${isoOf(d)}" max="${isoOf(d)}"></label><button type="button" class="ch" id="inc" aria-pressed="false">맞춘 카드값에 이미 있어요</button></div>
@@ -214,13 +215,23 @@ function quick(card) {
   };
   pad(sheet, () => v, x => { v = x; draw(); }); draw();
   $$('[data-p]', sheet).forEach(b => b.onclick = () => { card = b.dataset.p; draw(); });
-  $$('[data-c]', sheet).forEach(b => b.onclick = () => { cat = cat === b.dataset.c ? null : b.dataset.c; draw(); });
+  $$('[data-c]', sheet).forEach(b => b.onclick = () => { picked = true; cat = cat === b.dataset.c ? null : b.dataset.c; draw(); });
   $('#inc').onclick = () => { inc = !inc; draw(); };
   $('#date').onchange = e => { if (e.target.value) d = Math.min(C.today(), fromIso(e.target.value)); draw(); };
+  /* 메모에 아는 가게나 전에 쓴 메모가 있으면 분류를 미리 골라준다. 직접 고른 분류는 건드리지 않는다. */
+  $('#memo').oninput = e => {
+    if (picked) return;
+    const g = guess(e.target.value.trim()); if (g === cat) return;
+    cat = g; draw();
+    const b = $$('[data-c]', sheet).find(x => x.dataset.c === cat); if (b) b.parentElement.scrollLeft = b.offsetLeft - b.parentElement.offsetLeft - 20;
+  };
+  $('#memo').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.target.blur(); } };
   $('#ok').onclick = () => {
+    const name = $('#memo').value.trim();
     close();
     commit(() => {
-      const c = S.cards.find(x => x.id === card), it = { id: id(), kind: 'item', a: +v, from: d, to: d, card, cat, name: '', months: 1 };
+      const c = S.cards.find(x => x.id === card), it = { id: id(), kind: 'item', a: +v, from: d, to: d, card, cat, name, months: 1 };
+      if (cat && name) S.rules[C.key(name)] = cat;
       if (c && (d < c.synced || (d === c.synced && inc))) C.carve(S, it);
       S.entries.push(it);
     }, `${fmt(+v)}원을 적었어요.`);
@@ -234,7 +245,7 @@ function editForm(e) {
     <label class="f">분류</label><div class="chips w">${names().map(c => `<button type="button" class="ch" data-c="${esc(c)}" aria-pressed="${c === cat}">${catIc(c)}${esc(c)}</button>`).join('')}</div>
     ${label('name', '메모')}${text('name', e.name, '안 적어도 돼요')}${label('card', '결제 수단')}<select id="card" name="card">${cardOpts(e.card)}</select>
     ${plain ? `${label('months', '할부')}<select id="months" name="months"><option value="1">일시불</option>${Array.from({ length: 59 }, (_, i) => `<option value="${i + 2}" ${e.kind === 'inst' && e.months === i + 2 ? 'selected' : ''}>${i + 2}개월</option>`).join('')}</select>` : ''}
-    ${single ? `${label('date', '날짜')}<input type="date" id="date" name="date" value="${isoOf(e.from)}" max="${isoOf(C.today())}">` : `<p class="sub" style="margin-top:16px">${range(e)}에 쓴 돈이에요.</p>`}${same.length ? check('all', `같은 가게 ${same.length}건의 분류도 함께 바꾸기`, true) : ''}`, v => {
+    ${single ? `${label('date', '날짜')}<input type="date" id="date" name="date" value="${isoOf(e.from)}" max="${isoOf(C.today())}">` : `<p class="sub" style="margin-top:16px">${range(e)}에 쓴 돈이에요.</p>`}${same.length ? check('all', `이름이 같은 ${same.length}건의 분류도 함께 바꾸기`, true) : ''}`, v => {
     const a = e.a < 0 ? e.a : digits(v.a.value), d = single && v.date.value ? fromIso(v.date.value) : e.from;
     if (!a) return fail(v.a, '금액을 적어주세요.'); if (d > C.today()) return fail(v.date, '오늘까지의 날짜만 넣을 수 있어요.');
     close();
